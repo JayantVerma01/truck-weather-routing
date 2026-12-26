@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
-import { searchPlaces, type Place } from '../lib/places'
+import { MIN_QUERY_LENGTH, searchPlaces, type Place } from '../lib/places'
 
 type Props = {
   label: string
@@ -26,7 +26,7 @@ export function PlaceInput({ label, placeholder, value, error, onChange }: Props
 
   useEffect(() => {
     const query = text.trim()
-    if (!open || query.length < 2) return
+    if (!open || query.length < MIN_QUERY_LENGTH) return
     const request = new AbortController()
     const timer = setTimeout(async () => {
       try {
@@ -50,7 +50,7 @@ export function PlaceInput({ label, placeholder, value, error, onChange }: Props
     setText(next)
     setOpen(true)
     if (value) onChange(null)
-    if (next.trim().length < 2) {
+    if (next.trim().length < MIN_QUERY_LENGTH) {
       setOptions([])
       setStatus(null)
     }

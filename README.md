@@ -63,8 +63,9 @@ Open http://localhost:5173.
 A search takes two calls. `POST /api/trips/points/` finds the routes and lists the places and hours
 that need weather. The browser downloads that forecast, then `POST /api/trips/` sends it back to be
 rated and ranked. Open-Meteo limits free use by address, and a hosted server shares its address with
-other apps, so requests from the server were refused. Place search failed from the host too, so it
-also runs in the browser.
+other apps, so requests from the server were refused. Place search runs in the browser for the same
+reason. Cities come from Open-Meteo. Photon is only asked for street addresses, because its free
+server is meant for occasional use and is sometimes down.
 
 The API refuses a forecast that is missing any point or hour. It never saves one, so a wrong forecast
 can only affect the browser that sent it.
