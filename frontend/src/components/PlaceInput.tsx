@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type KeyboardEvent } from 'react'
-import { searchPlaces, type Place } from '../api'
+import { searchPlaces, type Place } from '../lib/places'
 
 type Props = {
   label: string

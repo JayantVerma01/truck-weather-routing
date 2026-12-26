@@ -1,7 +1,6 @@
 import logging
 import threading
 import time
-from collections import deque
 
 import requests
 
@@ -28,29 +27,6 @@ class Throttle:
             start = max(now, self._next)
             self._next = start + self._gap
         time.sleep(start - now)
-
-
-class Allowance:
-    """Spreads usage so that no 60-second window goes over a limit."""
-
-    WINDOW = 60
-
-    def __init__(self, per_minute: int):
-        self._limit = per_minute
-        self._used: deque[tuple[float, int]] = deque()
-        self._lock = threading.Lock()
-
-    def spend(self, amount: int) -> None:
-        """Wait until `amount` fits in the window, then record it."""
-        with self._lock:
-            while True:
-                now = time.monotonic()
-                while self._used and self._used[0][0] <= now - self.WINDOW:
-                    self._used.popleft()
-                if not self._used or sum(n for _, n in self._used) + amount <= self._limit:
-                    self._used.append((now, amount))
-                    return
-                time.sleep(self._used[0][0] + self.WINDOW - now)
 
 
 def request_json(service: str, method: str, url: str, *, accept=(200,), timeout=15, **kwargs):

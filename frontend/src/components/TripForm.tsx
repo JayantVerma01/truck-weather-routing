@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import type { Place, TripRequest } from '../api'
+import { findTimezone, type TripRequest } from '../api'
 import { addHours, toInputValue, zoneName } from '../lib/format'
+import type { Place } from '../lib/places'
 import { PlaceInput } from './PlaceInput'
 
 const INTERVALS = [10, 25, 50]
@@ -8,8 +9,8 @@ const MAX_LOAD_LB = 80_000
 const MAX_DAYS_AHEAD = 12
 
 const EXAMPLE = {
-  origin: { label: 'Denver, CO', lat: 39.7392, lon: -104.9849, timezone: 'America/Denver' },
-  destination: { label: 'Chicago, IL', lat: 41.8756, lon: -87.6244, timezone: 'America/Chicago' },
+  origin: { label: 'Denver, CO', lat: 39.7392, lon: -104.9849 },
+  destination: { label: 'Chicago, IL', lat: 41.8756, lon: -87.6244 },
   load: '42000',
 }
 
@@ -45,6 +46,18 @@ export function TripForm({ loading, error, onSubmit }: Props) {
   const [load, setLoad] = useState('')
   const [interval, setInterval] = useState(25)
   const [errors, setErrors] = useState<Errors>({})
+  const [timezone, setTimezone] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!origin) return
+    const request = new AbortController()
+    // Only labels the departure field, so the form works without it.
+    findTimezone(origin, request.signal).then(setTimezone, () => undefined)
+    return () => {
+      request.abort()
+      setTimezone(null)
+    }
+  }, [origin])
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -68,7 +81,7 @@ export function TripForm({ loading, error, onSubmit }: Props) {
     setErrors({})
   }
 
-  const zone = origin && departure ? zoneName(new Date(departure), origin.timezone) : null
+  const zone = timezone && departure ? zoneName(new Date(departure), timezone) : null
   const untouched = !origin && !destination && !load
 
   return (

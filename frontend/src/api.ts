@@ -1,11 +1,6 @@
+import { fetchForecasts, type ForecastNeed } from './lib/forecast'
+import type { Place } from './lib/places'
 import type { RiskLevel } from './lib/risk'
-
-export type Place = {
-  label: string
-  lat: number
-  lon: number
-  timezone: string
-}
 
 export type TripRequest = {
   origin: Place
@@ -107,22 +102,31 @@ function firstMessage(body: unknown): string | null {
   return null
 }
 
-export function searchPlaces(query: string, signal: AbortSignal) {
-  return request<Place[]>(`places/?q=${encodeURIComponent(query)}`, { signal })
-}
-
-export function planTrip(trip: TripRequest) {
-  return request<TripPlan>('trips/', {
+function post<T>(path: string, body: object) {
+  return request<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      origin: { lat: trip.origin.lat, lon: trip.origin.lon },
-      destination: { lat: trip.destination.lat, lon: trip.destination.lon },
-      departure: trip.departure,
-      load_lb: trip.loadLb,
-      interval_miles: trip.intervalMiles,
-    }),
+    body: JSON.stringify(body),
   })
+}
+
+/** The server finds the routes, the browser gets their weather, the server rates them. */
+export async function planTrip({ origin, destination, ...trip }: TripRequest) {
+  const body = {
+    origin: { lat: origin.lat, lon: origin.lon },
+    destination: { lat: destination.lat, lon: destination.lon },
+    departure: trip.departure,
+    load_lb: trip.loadLb,
+    interval_miles: trip.intervalMiles,
+  }
+  const need = await post<ForecastNeed>('trips/points/', body)
+  const forecasts = await fetchForecasts(need)
+  return post<TripPlan>('trips/', { ...body, forecasts })
+}
+
+export async function findTimezone({ lat, lon }: Place, signal: AbortSignal) {
+  const body = await request<{ timezone: string }>(`timezone/?lat=${lat}&lon=${lon}`, { signal })
+  return body.timezone
 }
 
 /** Free hosting puts the API to sleep, so wake it while the form is being filled in. */

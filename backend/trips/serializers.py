@@ -4,11 +4,11 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 from rest_framework import serializers
 
-from .geo import miles_between
+from .geo import miles_between, timezone_at
 from .planner import TripRequest
-from .services.places import SERVICE_AREA, timezone_at
 
-WEST, SOUTH, EAST, NORTH = SERVICE_AREA
+# The lower 48 states
+WEST, SOUTH, EAST, NORTH = -125.0, 24.4, -66.9, 49.4
 MAX_LOAD_LB = 80_000
 MAX_DAYS_AHEAD = 12
 

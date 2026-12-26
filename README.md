@@ -60,13 +60,25 @@ Open http://localhost:5173.
 5. **Recommendation.** Each checkpoint stands for the road halfway to its neighbours, which gives
    miles at each level. Routes are ranked by those miles.
 
+A search takes two calls. `POST /api/trips/points/` finds the routes and lists the places and hours
+that need weather. The browser downloads that forecast, then `POST /api/trips/` sends it back to be
+rated and ranked. Open-Meteo limits free use by address, and a hosted server shares its address with
+other apps, so requests from the server were refused. Place search failed from the host too, so it
+also runs in the browser.
+
+The API refuses a forecast that is missing any point or hour. It never saves one, so a wrong forecast
+can only affect the browser that sent it.
+
 | Code | What it does |
 |---|---|
 | `backend/trips/risk.py` | Thresholds and load rules |
 | `backend/trips/ranking.py` | Route totals, ranking and the reason shown |
 | `backend/trips/planner.py` | Puts a trip together |
+| `backend/trips/weather.py` | Reads the forecast at a given moment |
 | `backend/trips/corridor.py` | Forecast grid for the heatmap |
-| `backend/trips/services/` | Routing, weather and place search clients |
+| `backend/trips/services/routing.py` | Finds three different truck routes |
+| `frontend/src/lib/forecast.ts` | Downloads forecasts within the free limit |
+| `frontend/src/lib/places.ts` | Place search |
 | `frontend/src/lib/heat.ts` | Heatmap painter |
 | `frontend/src/components/` | Form, results, map and timeline |
 
@@ -99,10 +111,10 @@ Hour 0 is the departure time. The colours use the same rules as the checkpoints,
   can cover a long trip.
 - The public Valhalla server refuses trips over 1,500 km. Longer ones take their shape from OSRM and
   are routed through Valhalla in legs, so a first coast-to-coast search takes about 30 seconds.
-- Open-Meteo allows 600 forecast points a minute. The API waits when it gets close, so 10-mile
+- Open-Meteo allows 600 forecast points a minute. The browser waits when it gets close, so 10-mile
   checkpoints on a very long trip can take over a minute.
-- The free services are meant for light, non-commercial use. Their addresses are settings, so they
-  can be swapped for self-hosted or paid ones.
+- The free services are meant for light, non-commercial use. The routing addresses are
+  Django settings. The weather and place search addresses are in `frontend/src/lib/`.
 
 ## Deploying
 

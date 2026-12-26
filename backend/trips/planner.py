@@ -4,14 +4,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import groupby
+from math import ceil, floor
 
-from .corridor import FORECAST_HOURS, build_grid, build_heatmap
-from .geo import Point, encode_polyline
+from .corridor import FORECAST_HOURS, Grid, build_grid, build_heatmap
+from .errors import RoutesChanged, ServiceUnavailable
+from .geo import Point, encode_polyline, timezone_at
 from .ranking import RouteSummary, explain, summarize
 from .risk import Assessment, Conditions, RiskLevel, assess
-from .services.places import timezone_at
 from .services.routing import ROUTE_COUNT, Route, find_routes, is_numbered
-from .services.weather import Forecast, fetch_forecasts, round_point
+from .weather import HOUR, Forecast, round_point
 
 
 @dataclass(frozen=True)
@@ -49,21 +50,51 @@ class RatedRoute:
     summary: RouteSummary
 
 
-def plan_trip(trip: TripRequest) -> dict:
+@dataclass(frozen=True)
+class Draft:
+    """The routes for a trip, and the forecast needed to rate them."""
+
+    routes: list[Route]
+    stops: list[list[Stop]]
+    grid: Grid
+    points: list[Point]
+    start: int  # Unix time, on the hour
+    end: int
+
+
+def draft_trip(trip: TripRequest) -> Draft:
     routes = find_routes(trip.origin, trip.destination, trip.load_lb)
     stops = [place_stops(route, trip.departure, trip.interval_miles) for route in routes]
     grid = build_grid([route.line for route in routes])
-
+    points = [stop.point for route_stops in stops for stop in route_stops] + grid.points
     last_arrival = max(route_stops[-1].eta for route_stops in stops)
-    forecasts = fetch_forecasts(
-        [stop.point for route_stops in stops for stop in route_stops] + grid.points,
-        start=trip.departure,
-        end=max(last_arrival, trip.departure + timedelta(hours=FORECAST_HOURS)),
+    end = max(last_arrival, trip.departure + timedelta(hours=FORECAST_HOURS))
+    return Draft(
+        routes,
+        stops,
+        grid,
+        points=list(dict.fromkeys(map(round_point, points))),
+        start=floor(trip.departure.timestamp() / HOUR) * HOUR,
+        end=ceil(end.timestamp() / HOUR) * HOUR,
     )
 
+
+def forecast_needed(trip: TripRequest) -> dict:
+    draft = draft_trip(trip)
+    return {"points": draft.points, "start": draft.start, "end": draft.end}
+
+
+def plan_trip(trip: TripRequest, forecasts: dict[Point, Forecast]) -> dict:
+    draft = draft_trip(trip)
+    if any(point not in forecasts for point in draft.points):
+        raise RoutesChanged()
+    if not all(forecasts[point].covers(draft.start, draft.end) for point in draft.points):
+        raise ServiceUnavailable("The forecast does not cover this whole trip yet.")
+
+    names = route_names(draft.routes)
     rated = [
-        rate_route(route, name, route_stops, forecasts, trip.load_lb)
-        for route, name, route_stops in zip(routes, route_names(routes), stops, strict=True)
+        rate_route(route, name, stops, forecasts, trip.load_lb)
+        for route, name, stops in zip(draft.routes, names, draft.stops, strict=True)
     ]
     rated.sort(key=lambda option: option.summary.ranking_key)
 
@@ -79,7 +110,7 @@ def plan_trip(trip: TripRequest) -> dict:
             "reason": explain(rated[0].summary, [option.summary for option in rated[1:]]),
         },
         "routes": [_route_json(id_, option) for id_, option in zip("ABC", rated, strict=False)],
-        "heatmap": build_heatmap(grid, forecasts, trip.departure, trip.load_lb),
+        "heatmap": build_heatmap(draft.grid, forecasts, trip.departure, trip.load_lb),
     }
 
 

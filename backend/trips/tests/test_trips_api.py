@@ -8,7 +8,6 @@ from trips.corridor import FORECAST_HOURS
 from trips.geo import decode_polyline
 from trips.planner import checkpoint_spans, place_stops
 from trips.services.routing import Route, Step
-from trips.services.weather import Forecast, round_point
 
 DENVER = (39.7392, -104.9903)
 CHEYENNE = (41.14, -104.8202)
@@ -26,25 +25,20 @@ ROUTES = [
 ]
 
 
-def forecasts_with_wind(wind_at):
-    """Stand-in for the weather service. `wind_at(lat, lon, hour)` gives mph."""
-
-    def fetch(points, start, end):
-        first = int(start.timestamp()) // 3600 * 3600
-        hours = int((end.timestamp() - first) // 3600) + 2
-        zeros = (0.0,) * hours
-        return {
-            point: Forecast(
-                first,
-                wind=tuple(float(wind_at(*point, hour)) for hour in range(hours)),
-                gust=zeros,
-                rain=zeros,
-                snow=zeros,
-            )
-            for point in map(round_point, points)
+def download(needed, wind_at):
+    """Stand-in for the browser's download. `wind_at(lat, lon, hour)` gives mph."""
+    hours = (needed["end"] - needed["start"]) // 3600 + 1
+    calm = [0] * hours
+    return [
+        {
+            "lat": lat,
+            "lon": lon,
+            "start": needed["start"],
+            "wind": [wind_at(lat, lon, hour) for hour in range(hours)],
+            **dict.fromkeys(("gust", "rain", "showers", "snow"), calm),
         }
-
-    return fetch
+        for lat, lon in needed["points"]
+    ]
 
 
 def tomorrow_at_eight():
@@ -52,7 +46,12 @@ def tomorrow_at_eight():
 
 
 class TripApiTests(SimpleTestCase):
-    def post(self, wind_at=lambda lat, lon, hour: 5, **changes):
+    def send(self, path, payload):
+        with patch("trips.planner.find_routes", return_value=ROUTES):
+            return self.client.post(f"/api/{path}", payload, content_type="application/json")
+
+    def post(self, wind_at=lambda lat, lon, hour: 5, edit=lambda forecasts: None, **changes):
+        """Both halves of a search. Stops at the first one that is refused."""
         payload = {
             "origin": {"lat": DENVER[0], "lon": DENVER[1]},
             "destination": {"lat": CHEYENNE[0], "lon": CHEYENNE[1]},
@@ -61,11 +60,14 @@ class TripApiTests(SimpleTestCase):
             "interval_miles": 25,
             **changes,
         }
-        with (
-            patch("trips.planner.find_routes", return_value=ROUTES),
-            patch("trips.planner.fetch_forecasts", side_effect=forecasts_with_wind(wind_at)),
-        ):
-            return self.client.post("/api/trips/", payload, content_type="application/json")
+        points = self.send("trips/points/", payload)
+        if points.status_code != 200:
+            # The second half has to refuse the same trips.
+            self.assertEqual(self.send("trips/", payload).json(), points.json())
+            return points
+        forecasts = download(points.json(), wind_at)
+        edit(forecasts)
+        return self.send("trips/", {**payload, "forecasts": forecasts})
 
     def test_calm_weather_recommends_the_fastest(self):
         body = self.post().json()
@@ -117,6 +119,38 @@ class TripApiTests(SimpleTestCase):
             self.assertEqual(len(layer), FORECAST_HOURS + 1)
             self.assertTrue(all(len(hour) == len(heatmap["nodes"]) for hour in layer))
 
+    def test_incomplete_forecasts_are_refused(self):
+        def null_wind(forecasts):
+            forecasts[3]["wind"][5] = None
+
+        def short(forecasts):
+            for name in ("wind", "gust", "rain", "showers", "snow"):
+                forecasts[3][name] = forecasts[3][name][:-1]
+
+        cases = [
+            ("missing value", null_wind, 503),
+            ("missing hour", short, 503),
+            ("missing point", lambda forecasts: forecasts.pop(), 409),
+            ("no forecast", lambda forecasts: forecasts.clear(), 409),
+            ("uneven series", lambda forecasts: forecasts[3]["snow"].pop(), 400),
+            ("text", lambda forecasts: forecasts[3].update(wind="calm"), 400),
+            ("wrong shape", lambda forecasts: forecasts.append(7), 400),
+        ]
+        for name, edit, status in cases:
+            with self.subTest(name):
+                self.assertEqual(self.post(edit=edit).status_code, status)
+
+    def test_forecast_is_required(self):
+        payload = {
+            "origin": {"lat": DENVER[0], "lon": DENVER[1]},
+            "destination": {"lat": CHEYENNE[0], "lon": CHEYENNE[1]},
+            "departure": tomorrow_at_eight(),
+            "load_lb": 20_000,
+        }
+        response = self.send("trips/", payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("forecasts", response.json())
+
     def test_validation(self):
         past = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT08:00")
         far = (datetime.now() + timedelta(days=20)).strftime("%Y-%m-%dT08:00")
@@ -137,6 +171,17 @@ class TripApiTests(SimpleTestCase):
                 response = self.post(**{field: value})
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, response.json())
+
+
+class TimezoneTests(SimpleTestCase):
+    def test_lookup(self):
+        response = self.client.get("/api/timezone/", {"lat": DENVER[0], "lon": DENVER[1]})
+        self.assertEqual(response.json(), {"timezone": "America/Denver"})
+
+    def test_needs_a_place_in_the_service_area(self):
+        for query in ({}, {"lat": 51.5, "lon": -0.12}, {"lat": "north", "lon": -105}):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get("/api/timezone/", query).status_code, 400)
 
 
 class CheckpointTests(SimpleTestCase):

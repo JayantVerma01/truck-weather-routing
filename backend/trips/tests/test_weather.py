@@ -1,14 +1,10 @@
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
-import responses
-from django.conf import settings
-from django.core.cache import cache
 from django.test import SimpleTestCase
+from rest_framework.exceptions import ValidationError
 
 from trips.errors import ServiceUnavailable
-from trips.services.http import Allowance
-from trips.services.weather import Forecast, fetch_forecasts
+from trips.weather import Forecast, parse_forecasts
 
 START = datetime(2026, 1, 10, 6, tzinfo=UTC)
 
@@ -41,65 +37,35 @@ class ForecastTests(SimpleTestCase):
                 forecast().at(moment)
 
 
-class FetchTests(SimpleTestCase):
-    point = (39.74, -104.99)
-
-    def setUp(self):
-        cache.clear()
-        self.now = datetime.now(UTC)
-
-    def reply(self, days=4, **overrides):
-        first = self.now.replace(hour=0, minute=0, second=0, microsecond=0)
-        hours = days * 24
-        hourly = {
-            "time": [int(first.timestamp()) + hour * 3600 for hour in range(hours)],
-            "wind_speed_10m": [12.0] * hours,
-            "wind_gusts_10m": [20.0] * hours,
-            "rain": [0.1] * hours,
-            "showers": [0.05] * hours,
-            "snowfall": [0.0] * hours,
-            **overrides,
+class ParseTests(SimpleTestCase):
+    def parse(self, **changes):
+        entry = {
+            "lat": 39.74,
+            "lon": -104.99,
+            "start": int(START.timestamp()),
+            "wind": [12, 14.5],
+            "gust": [20, 25],
+            "rain": [0.1, 0.1],
+            "showers": [0, 0.05],
+            "snow": [0, 0],
+            **changes,
         }
-        responses.post(settings.OPEN_METEO_URL, json={"hourly": hourly})
+        return parse_forecasts([entry])[(39.74, -104.99)]
 
-    def fetch(self, hours_ahead=0):
-        start = self.now + timedelta(hours=hours_ahead)
-        return fetch_forecasts([self.point], start, start + timedelta(hours=48))
-
-    @responses.activate
     def test_rain_includes_showers(self):
-        self.reply()
-        self.assertEqual(self.fetch()[self.point].at(self.now).rain_in, 0.15)
+        self.assertEqual(self.parse().at(START).rain_in, 0.15)
 
-    @responses.activate
-    def test_a_later_departure_reuses_the_download(self):
-        self.reply()
-        self.fetch()
-        self.fetch(hours_ahead=3)
-        self.assertEqual(len(responses.calls), 1)
-
-    @responses.activate
     def test_missing_values_are_an_error_not_calm_weather(self):
-        self.reply(wind_speed_10m=[None] * 96)
-        with self.assertRaises(ServiceUnavailable):
-            self.fetch()
+        for name in ("wind", "rain", "snow"):
+            with self.subTest(name), self.assertRaises(ServiceUnavailable):
+                self.parse(**{name: [0, None]})
 
-    @responses.activate
-    def test_rate_limit_message(self):
-        responses.post(settings.OPEN_METEO_URL, json={"error": True}, status=429)
-        with self.assertRaisesMessage(ServiceUnavailable, "busy"):
-            self.fetch()
+    def test_gusts_and_showers_are_optional(self):
+        parsed = self.parse(gust=[None, 25], showers=[None, None])
+        self.assertEqual(parsed.gust, (12, 25))
+        self.assertEqual(parsed.rain, (0.1, 0.1))
 
-
-class AllowanceTests(SimpleTestCase):
-    def test_waits_only_when_the_window_is_full(self):
-        clock = [1000.0]
-        with patch("trips.services.http.time") as fake_time:
-            fake_time.monotonic.side_effect = lambda: clock[0]
-            fake_time.sleep.side_effect = lambda s: clock.__setitem__(0, clock[0] + s)
-            allowance = Allowance(per_minute=100)
-            allowance.spend(60)
-            allowance.spend(40)
-            self.assertEqual(clock[0], 1000)
-            allowance.spend(10)
-            self.assertEqual(clock[0], 1060)
+    def test_unreadable_values_are_refused(self):
+        for value in ([12], ["windy", 3], [float("inf"), 3], 12, "12"):
+            with self.subTest(value=value), self.assertRaises(ValidationError):
+                self.parse(wind=value)

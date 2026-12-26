@@ -1,9 +1,11 @@
-"""Distances, encoded polylines and measuring along a line."""
+"""Distances, time zones, encoded polylines and measuring along a line."""
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Sequence
 from itertools import accumulate, pairwise
 from math import asin, atan2, cos, degrees, radians, sin, sqrt
+
+from tzfpy import get_tz
 
 EARTH_RADIUS_MILES = 3958.8
 MILES_PER_DEGREE_LAT = 69.0
@@ -22,6 +24,10 @@ def bearing(a: Point, b: Point) -> float:
     east = sin(lon2 - lon1) * cos(lat2)
     north = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(lon2 - lon1)
     return degrees(atan2(east, north)) % 360
+
+
+def timezone_at(lat: float, lon: float) -> str:
+    return get_tz(lon, lat) or "UTC"
 
 
 def decode_polyline(encoded: str, precision: int) -> list[Point]:

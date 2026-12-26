@@ -7,7 +7,7 @@ from math import cos, floor, hypot, radians
 
 from .geo import MILES_PER_DEGREE_LAT, MeasuredLine, Point
 from .risk import heat_values
-from .services.weather import Forecast, round_point
+from .weather import Forecast, round_point
 
 FORECAST_HOURS = 48
 MAX_NODES = 150
